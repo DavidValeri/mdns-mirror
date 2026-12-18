@@ -100,7 +100,7 @@ services:
     restart: unless-stopped
     cap_add:
       - NET_ADMIN
-    command: ["--rules", "/etc/mdns-mirror/rules.yaml", "eth0", "eth1", "eth2"]
+    command: ["--rules", "/etc/mdns-mirror/rules.yaml", "eth0=personal", "eth1=iot", "eth2=nas"]
     volumes:
       - ./rules.yaml:/etc/mdns-mirror/rules.yaml:ro
     networks:
@@ -122,7 +122,7 @@ networks:
 
 `restart: unless-stopped` starts the container whenever Docker starts, so it comes back after a reboot. `cap_add: NET_ADMIN` lets the container load its firewall rules when it starts. The rules drop all traffic except mDNS.
 
-The `command` lists the container's interface names after the rules path. Docker names the interfaces `eth0`, `eth1`, and so on, in an order you should confirm. Run `docker compose exec mdns-mirror ip -br link` after starting the container. Then make the `command` and the rule names in `rules.yaml` match what it shows.
+The `command` lists the container's networks after the rules path. Docker names the interfaces `eth0`, `eth1`, and so on, in an order you should confirm. Each `OLD=NEW` argument renames the interface `OLD` to `NEW` when the container starts, so the rules can use readable names such as `personal`. `NEW` must be 1 to 15 letters, digits, hyphens, or underscores. Run `docker compose exec mdns-mirror ip -br link` after starting the container to confirm which `ethN` is which network, and make the `command` match it. Then use the `NEW` names in `rules.yaml`.
 
 Before starting, confirm the VLAN interfaces exist on the VM. Run this from the repository on the VM, with the VLAN interface names from step 1:
 

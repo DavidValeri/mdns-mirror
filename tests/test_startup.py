@@ -69,3 +69,71 @@ def test_startup_names_interfaces_that_are_missing(tmp_path, monkeypatch, capsys
     assert exit_info.value.code == 1
     assert "mdns-absent-0, mdns-absent-1" in capsys.readouterr().err
     assert relayed == []
+
+
+@pytest.mark.covers("mdns-mirror:story:8")
+def test_network_arguments_without_rename_are_used_as_is():
+    assert entry.parse_networks(["personal", "iot"]) == (["personal", "iot"], [])
+
+
+@pytest.mark.covers("mdns-mirror:story:8")
+def test_rename_argument_uses_new_name_and_records_the_rename():
+    assert entry.parse_networks(["eth0=personal", "eth1=home-assistant"]) == (
+        ["personal", "home-assistant"],
+        [("eth0", "personal"), ("eth1", "home-assistant")],
+    )
+
+
+@pytest.mark.covers("mdns-mirror:story:8")
+def test_rename_to_a_name_longer_than_fifteen_characters_is_rejected():
+    with pytest.raises(ValueError, match="invalid rename"):
+        entry.parse_networks(["eth0=stonecrop-health"])
+
+
+@pytest.mark.covers("mdns-mirror:story:8")
+def test_rename_with_empty_old_name_is_rejected():
+    with pytest.raises(ValueError, match="invalid rename"):
+        entry.parse_networks(["=personal"])
+
+
+@pytest.mark.covers("mdns-mirror:story:8")
+def test_rename_runs_down_rename_up_for_each_interface(monkeypatch):
+    commands = []
+
+    class Done:
+        returncode = 0
+        stderr = ""
+
+    monkeypatch.setattr(entry.subprocess, "run", lambda cmd, **kw: commands.append(cmd) or Done())
+    entry.rename_interfaces([("eth0", "personal")])
+    assert commands == [
+        ["ip", "link", "set", "dev", "eth0", "down"],
+        ["ip", "link", "set", "dev", "eth0", "name", "personal"],
+        ["ip", "link", "set", "dev", "personal", "up"],
+    ]
+
+
+@pytest.mark.covers("mdns-mirror:story:8")
+def test_rename_failure_names_the_interface(monkeypatch):
+    class Failed:
+        returncode = 2
+        stderr = "RTNETLINK answers: File exists\n"
+
+    monkeypatch.setattr(entry.subprocess, "run", lambda cmd, **kw: Failed())
+    with pytest.raises(ValueError, match="could not rename eth0 to personal: RTNETLINK answers: File exists"):
+        entry.rename_interfaces([("eth0", "personal")])
+
+
+@pytest.mark.covers("mdns-mirror:story:8")
+def test_startup_renames_before_relaying_and_relays_under_new_names(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    rules = tmp_path / "rules.yaml"
+    rules.write_text("rules:\n  - action: allow\n    source: personal\n    output: iot\n")
+    renamed = []
+    relayed = []
+    monkeypatch.setattr(entry, "rename_interfaces", lambda pairs: renamed.extend(pairs))
+    monkeypatch.setattr(entry, "missing_interfaces", lambda names: [])
+    monkeypatch.setattr(entry, "run", lambda rules_, names: relayed.append(names))
+    entry.main(["--rules", str(rules), "eth0=personal", "eth1=iot"])
+    assert renamed == [("eth0", "personal"), ("eth1", "iot")]
+    assert relayed == [["personal", "iot"]]
