@@ -1,9 +1,15 @@
+import socket
 import sys
 
 import pytest
 
 from mdns_mirror import __main__ as entry
+from mdns_mirror import relay
 from mdns_mirror.rules import load_rules, network_names
+
+
+def _both_families(names):
+    return {name: {socket.AF_INET, socket.AF_INET6} for name in names}
 
 
 @pytest.mark.covers("mdns-mirror:story:26")
@@ -80,7 +86,8 @@ def test_startup_relays_between_the_networks_the_rules_name(tmp_path, monkeypatc
     rules.write_text("rules:\n  - action: allow\n    source: personal\n    output: iot\n")
     relayed = []
     monkeypatch.setattr(entry, "missing_interfaces", lambda names: [])
-    monkeypatch.setattr(entry, "run", lambda _rules, names: relayed.append(names))
+    monkeypatch.setattr(entry, "check_families", _both_families)
+    monkeypatch.setattr(entry, "run", lambda _rules, families: relayed.append(list(families)))
     entry.main(["--rules", str(rules)])
     assert relayed == [["personal", "iot"]]
 
@@ -94,6 +101,41 @@ def test_rules_default_to_the_path_the_image_mounts(tmp_path, monkeypatch):
     relayed = []
     monkeypatch.setattr(entry, "DEFAULT_RULES", str(rules))
     monkeypatch.setattr(entry, "missing_interfaces", lambda names: [])
-    monkeypatch.setattr(entry, "run", lambda _rules, names: relayed.append(names))
+    monkeypatch.setattr(entry, "check_families", _both_families)
+    monkeypatch.setattr(entry, "run", lambda _rules, families: relayed.append(list(families)))
     entry.main([])
     assert relayed == [["personal", "iot"]]
+
+
+@pytest.mark.covers("mdns-mirror:story:53")
+def test_failed_duplicate_address_detection_is_not_treated_as_tentative(monkeypatch):
+    # DAD-failed addresses also keep the tentative bit (0xc8 on Linux 6.x),
+    # so the failure must be checked first or startup would wait for nothing.
+    entries = [("fe80::1", 0x20, 0xC8, "rb")]
+    monkeypatch.setattr(relay, "_inet6_entries", lambda: iter(entries))
+    assert relay.link_local_state("rb") == "failed"
+
+
+@pytest.mark.covers("mdns-mirror:story:53")
+def test_tentative_link_local_address_is_reported_until_it_settles(monkeypatch):
+    entries = [("fe80::1", 0x20, 0xC0, "rb")]
+    monkeypatch.setattr(relay, "_inet6_entries", lambda: iter(entries))
+    assert relay.link_local_state("rb") == "tentative"
+    entries[0] = ("fe80::1", 0x20, 0x80, "rb")
+    assert relay.link_local_state("rb") == "ready"
+
+
+@pytest.mark.covers("mdns-mirror:story:52")
+def test_network_with_neither_family_stops_startup(monkeypatch):
+    monkeypatch.setattr(relay, "_inet6_entries", lambda: iter([]))
+    monkeypatch.setattr(entry, "ipv4_address", lambda name: None)
+    with pytest.raises(ValueError, match="network rb has neither"):
+        entry.check_families(["rb"], timeout=0)
+
+
+@pytest.mark.covers("mdns-mirror:story:53")
+def test_tentative_address_that_never_settles_times_out(monkeypatch):
+    monkeypatch.setattr(relay, "_inet6_entries", lambda: iter([("fe80::1", 0x20, 0xC0, "rb")]))
+    monkeypatch.setattr(entry, "ipv4_address", lambda name: "192.168.20.2")
+    with pytest.raises(ValueError, match="still tentative after 0 seconds"):
+        entry.check_families(["rb"], timeout=0)

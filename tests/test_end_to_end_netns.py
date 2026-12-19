@@ -39,16 +39,18 @@ def three_networks():
         _ip("link", "add", host_dev, "type", "veth", "peer", "name", relay_dev)
         _ip("link", "set", host_dev, "netns", host_ns)
         _ip("link", "set", relay_dev, "netns", "ns-relay")
-    for ns, dev, v4, v6 in (
-        ("ns-a", "a0", "192.168.10.10/24", "fd00:10::10/64"),
-        ("ns-relay", "ra", "192.168.10.2/24", "fd00:10::2/64"),
-        ("ns-b", "b0", "192.168.20.10/24", "fd00:20::10/64"),
-        ("ns-relay", "rb", "192.168.20.2/24", "fd00:20::2/64"),
-        ("ns-c", "c0", "192.168.30.10/24", "fd00:30::10/64"),
-        ("ns-relay", "rc", "192.168.30.2/24", "fd00:30::2/64"),
+    for ns, dev, v4, v6, ll in (
+        ("ns-a", "a0", "192.168.10.10/24", "fd00:10::10/64", "fe80::a0/64"),
+        ("ns-relay", "ra", "192.168.10.2/24", "fd00:10::2/64", "fe80::2a/64"),
+        ("ns-b", "b0", "192.168.20.10/24", "fd00:20::10/64", "fe80::b0/64"),
+        ("ns-relay", "rb", "192.168.20.2/24", "fd00:20::2/64", "fe80::2b/64"),
+        ("ns-c", "c0", "192.168.30.10/24", "fd00:30::10/64", "fe80::c0/64"),
+        ("ns-relay", "rc", "192.168.30.2/24", "fd00:30::2/64", "fe80::2c/64"),
     ):
+        _in_ns(ns, "sh", "-c", f"echo 1 > /proc/sys/net/ipv6/conf/{dev}/addr_gen_mode")
         _in_ns(ns, "ip", "addr", "add", v4, "dev", dev)
         _in_ns(ns, "ip", "addr", "add", v6, "dev", dev, "nodad")
+        _in_ns(ns, "ip", "addr", "add", ll, "dev", dev, "nodad")
         _in_ns(ns, "ip", "link", "set", dev, "up")
     yield
     for ns in NETNS:

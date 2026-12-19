@@ -2,9 +2,9 @@
 
 How it works:
 
-1. For every network and IP family, one socket is bound to UDP port 5353
-   on that interface only (SO_BINDTODEVICE) and joins the mDNS groups
-   (224.0.0.251 and ff02::fb). A packet on that socket came in on that
+1. For every network and IP family the network has, one socket is bound to
+   UDP port 5353 on that interface only (SO_BINDTODEVICE) and joins the mDNS
+   groups (224.0.0.251 and ff02::fb). A packet on that socket came in on that
    network. The same socket sends on that network, so forwarded packets
    keep source port 5353, as RFC 6762 requires.
 2. Each received packet becomes a Message. decide() picks the output
@@ -46,6 +46,11 @@ MDNS_V4 = "224.0.0.251"
 MDNS_V6 = "ff02::fb"
 # Linux ioctl that returns an interface's IPv4 address.
 SIOCGIFADDR = 0x8915
+# Flags in the flags column of /proc/net/if_inet6, from linux/if_addr.h.
+IFA_F_DADFAILED = 0x08
+IFA_F_TENTATIVE = 0x40
+# Scope value of a link-local address in /proc/net/if_inet6.
+SCOPE_LINK = 0x20
 # How long a relayed QU query stays eligible for a reply, in seconds.
 QUERY_WINDOW = 5
 # How long a relayed legacy query stays eligible for replies, in seconds.
@@ -58,8 +63,9 @@ LEGACY_WINDOW = 2
 Pending = namedtuple("Pending", "source querier original_id expires")
 
 # A relayed legacy query waiting for replies. `port` and `original_id` are
-# the querier's, which the reply must go back to.
-Legacy = namedtuple("Legacy", "source querier port original_id expires")
+# the querier's, which the reply must go back to. `family` is the IP family
+# the query arrived on, so only a reply in that family can match it.
+Legacy = namedtuple("Legacy", "source querier port original_id expires family")
 
 
 def interface_index(name):
@@ -72,6 +78,69 @@ def interface_index(name):
         The integer interface index.
     """
     return socket.if_nametoindex(name)
+
+
+def _inet6_entries():
+    """Read every IPv6 address the kernel lists in /proc/net/if_inet6.
+
+    Yields:
+        (address, scope, flags, interface name) for each entry. The address is
+        a string, and scope and flags are integers.
+    """
+    with open("/proc/net/if_inet6") as f:
+        for line in f:
+            fields = line.split()
+            raw = bytes.fromhex(fields[0])
+            yield str(ipaddress.IPv6Address(raw)), int(fields[3], 16), int(fields[4], 16), fields[5]
+
+
+def ipv4_address(name):
+    """Return an interface's IPv4 address.
+
+    Args:
+        name: Interface name, such as "eth0".
+
+    Returns:
+        The address as a string, or None if the interface has none.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            reply = fcntl.ioctl(s.fileno(), SIOCGIFADDR, struct.pack("256s", name.encode()))
+        except OSError:
+            return None
+    # The address sits at byte 20 of the returned ifreq structure.
+    return socket.inet_ntoa(reply[20:24])
+
+
+def link_local_state(name):
+    """Report whether an interface's IPv6 link-local address can be used.
+
+    A new address is tentative while duplicate address detection checks that
+    no other host has it. If another host does, the DAD-failed flag is set
+    too, so that flag is checked first.
+
+    Args:
+        name: Interface name, such as "eth0".
+
+    Returns:
+        "failed" if duplicate address detection failed, "tentative" if a
+        link-local address is still being checked, "ready" if one is usable,
+        or "absent" if the interface has no link-local address.
+    """
+    states = set()
+    for _, scope, flags, dev in _inet6_entries():
+        if dev != name or scope != SCOPE_LINK:
+            continue
+        if flags & IFA_F_DADFAILED:
+            states.add("failed")
+        elif flags & IFA_F_TENTATIVE:
+            states.add("tentative")
+        else:
+            states.add("ready")
+    for state in ("failed", "tentative", "ready"):
+        if state in states:
+            return state
+    return "absent"
 
 
 def interface_addresses(name):
@@ -87,19 +156,12 @@ def interface_addresses(name):
         A set of address strings. Empty if the interface has none.
     """
     addresses = set()
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        try:
-            reply = fcntl.ioctl(s.fileno(), SIOCGIFADDR, struct.pack("256s", name.encode()))
-            # The address sits at byte 20 of the returned ifreq structure.
-            addresses.add(socket.inet_ntoa(reply[20:24]))
-        except OSError:
-            pass
-    with open("/proc/net/if_inet6") as f:
-        for line in f:
-            fields = line.split()
-            if fields[5] == name:
-                raw = bytes.fromhex(fields[0])
-                addresses.add(str(ipaddress.IPv6Address(raw)))
+    ipv4 = ipv4_address(name)
+    if ipv4 is not None:
+        addresses.add(ipv4)
+    for address, _, _, dev in _inet6_entries():
+        if dev == name:
+            addresses.add(address)
     return addresses
 
 
@@ -192,29 +254,41 @@ def _destination(ancdata, family):
     return None
 
 
-def log_decisions(message, networks, outputs):
-    """Log one DEBUG line per output network, saying relayed or dropped.
+def log_decisions(message, networks, outputs, offered=None):
+    """Log one DEBUG line per output network, saying relayed, dropped, or skipped.
+
+    A network is skipped when it has no socket for the message's IP family.
 
     Args:
         message: The message that was decided.
         networks: Names of all networks the container has.
         outputs: Output networks the message was relayed to.
+        offered: Networks with a socket for the message's IP family. Defaults
+            to all of `networks`.
     """
+    if offered is None:
+        offered = networks
     for output in networks:
         if output == message.source:
             continue
-        result = "relayed" if output in outputs else "dropped"
+        if output in outputs:
+            result = "relayed"
+        elif output in offered:
+            result = "dropped"
+        else:
+            result = "skipped"
         log.debug(
             "source=%s output=%s kind=%s delivery=%s result=%s",
             message.source, output, message.kind, message.delivery, result,
         )
 
 
-def remember_query(pending, relay_id, original_id, source, querier, outputs, now):
+def remember_query(pending, relay_id, original_id, source, querier, outputs, now, family):
     """Record a relayed QU query so a later reply can find the querier.
 
-    Entries are keyed by (output network, relay ID). The output network is
-    where the reply will come back.
+    Entries are keyed by (output network, IP family, relay ID). The output
+    network is where the reply will come back, and the family keeps an IPv4
+    reply from matching an IPv6 query, or the reverse.
 
     Args:
         pending: Dict of pending queries, updated in place.
@@ -224,13 +298,14 @@ def remember_query(pending, relay_id, original_id, source, querier, outputs, now
         querier: Address of the device that sent the query.
         outputs: Networks the query was relayed to.
         now: Current time from time.monotonic().
+        family: socket.AF_INET or socket.AF_INET6, the family the query used.
     """
     for output in outputs:
-        entries = pending.setdefault((output, relay_id), [])
+        entries = pending.setdefault((output, family, relay_id), [])
         entries.append(Pending(source, querier, original_id, now + QUERY_WINDOW))
 
 
-def answer_targets(pending, network, payload, now, outputs):
+def answer_targets(pending, network, family, payload, now, outputs):
     """Find the queriers a reply should go back to.
 
     Expired entries are removed. Only entries whose querier network is in
@@ -240,6 +315,7 @@ def answer_targets(pending, network, payload, now, outputs):
     Args:
         pending: Dict of pending queries, updated in place.
         network: Network the reply arrived on.
+        family: socket.AF_INET or socket.AF_INET6, the family the reply arrived on.
         payload: The raw reply packet. The first two bytes are the relay ID.
         now: Current time from time.monotonic().
         outputs: Networks the reply is allowed to go to.
@@ -247,7 +323,7 @@ def answer_targets(pending, network, payload, now, outputs):
     Returns:
         A list of Pending entries to send the reply to.
     """
-    key = (network, struct.unpack_from("!H", payload, 0)[0])
+    key = (network, family, struct.unpack_from("!H", payload, 0)[0])
     live = [entry for entry in pending.get(key, []) if entry.expires > now]
     pending[key] = live
     return [entry for entry in live if entry.source in outputs]
@@ -256,7 +332,8 @@ def answer_targets(pending, network, payload, now, outputs):
 def send_unicast(sockets, network, querier, payload, port=PORT):
     """Send a unicast reply to a querier on its network.
 
-    IPv6 link-local addresses need the interface index as a scope.
+    IPv6 link-local addresses need the interface index as a scope. If the
+    network has no socket for the querier's family, nothing is sent.
 
     Args:
         sockets: Dict of relay sockets, keyed by (network, family).
@@ -266,10 +343,13 @@ def send_unicast(sockets, network, querier, payload, port=PORT):
         port: The querier's port. Defaults to the mDNS port.
     """
     if ":" in querier:
-        target = (querier, port, 0, interface_index(network))
-        sockets[(network, socket.AF_INET6)].sendto(payload, target)
+        sock = sockets.get((network, socket.AF_INET6))
+        if sock is not None:
+            sock.sendto(payload, (querier, port, 0, interface_index(network)))
     else:
-        sockets[(network, socket.AF_INET)].sendto(payload, (querier, port))
+        sock = sockets.get((network, socket.AF_INET))
+        if sock is not None:
+            sock.sendto(payload, (querier, port))
 
 
 class Relay:
@@ -283,31 +363,35 @@ class Relay:
         legacy_sockets: Legacy query sockets, keyed by (network, family).
         roles: Maps each socket to ("mdns" or "legacy", network, family).
         pending: Relayed QU queries waiting for replies, keyed by
-            (output network, relay ID).
+            (output network, IP family, relay ID).
         slots: Relayed legacy queries waiting for replies, keyed by the ID
             the relay put on the query.
     """
 
-    def __init__(self, rules, names):
-        """Open the sockets for every network.
+    def __init__(self, rules, families):
+        """Open the sockets each network needs.
 
         Args:
             rules: Rules in file order, as returned by load_rules.
-            names: Container interface names to relay between.
+            families: Maps each container interface name to the set of IP
+                families it has (socket.AF_INET, socket.AF_INET6), as returned
+                by check_families. A network gets sockets only for those.
 
         Raises:
             OSError: If a socket can't be created or bound.
         """
         self.rules = rules
-        self.names = names
+        self.names = list(families)
         self.own = set()
-        for name in names:
+        for name in self.names:
             self.own |= interface_addresses(name)
         self.sockets = {}
         self.legacy_sockets = {}
         self.roles = {}
-        for name in names:
+        for name in self.names:
             for family in (socket.AF_INET, socket.AF_INET6):
+                if family not in families[name]:
+                    continue
                 sock = _socket(name, family)
                 self.sockets[(name, family)] = sock
                 self.roles[sock] = ("mdns", name, family)
@@ -316,6 +400,17 @@ class Relay:
                 self.roles[legacy] = ("legacy", name, family)
         self.pending = {}
         self.slots = {}
+
+    def _networks(self, family):
+        """Return the networks that have a socket for one IP family.
+
+        Args:
+            family: socket.AF_INET or socket.AF_INET6.
+
+        Returns:
+            Network names, in the order the container lists them.
+        """
+        return [name for name in self.names if (name, family) in self.sockets]
 
     def serve(self):
         """Relay traffic until the process stops."""
@@ -333,7 +428,7 @@ class Relay:
         role, name, family = self.roles[sock]
         payload, ancdata, _, source = sock.recvmsg(9000, 1024)
         if role == "legacy":
-            self._legacy_reply(name, payload, source)
+            self._legacy_reply(name, family, payload, source)
             return
         destination = _destination(ancdata, family)
         if destination is None:
@@ -369,19 +464,20 @@ class Relay:
             outbound = strip_link_local(payload)
         except ValueError:
             return
-        outputs = decide(self.rules, message, self.names, self.own)
-        log_decisions(message, self.names, outputs)
+        offered = self._networks(family)
+        outputs = decide(self.rules, message, offered, self.own)
+        log_decisions(message, self.names, outputs, offered)
         now = time.monotonic()
         if group:
             if qu and outputs:
                 relay_id = self._new_id(now)
-                remember_query(self.pending, relay_id, payload[:2], name, sender, outputs, now)
+                remember_query(self.pending, relay_id, payload[:2], name, sender, outputs, now, family)
                 outbound = struct.pack("!H", relay_id) + outbound[2:]
             for output in outputs:
                 target = (MDNS_V4, PORT) if family == socket.AF_INET else (MDNS_V6, PORT, 0, interface_index(output))
                 self.sockets[(output, family)].sendto(outbound, target)
         else:
-            for entry in answer_targets(self.pending, name, payload, now, outputs):
+            for entry in answer_targets(self.pending, name, family, payload, now, outputs):
                 restored = entry.original_id + outbound[2:]
                 send_unicast(self.sockets, entry.source, entry.querier, restored)
 
@@ -407,23 +503,25 @@ class Relay:
         if answers or authority:
             return
         message = Message(source=name, kind="query", sender=sender, addressed_to_group=group)
-        outputs = decide(self.rules, message, self.names, self.own)
-        log_decisions(message, self.names, outputs)
+        offered = self._networks(family)
+        outputs = decide(self.rules, message, offered, self.own)
+        log_decisions(message, self.names, outputs, offered)
         if not outputs:
             return
         now = time.monotonic()
         slot_id = self._new_id(now)
-        self.slots[slot_id] = Legacy(name, sender, port, payload[:2], now + LEGACY_WINDOW)
+        self.slots[slot_id] = Legacy(name, sender, port, payload[:2], now + LEGACY_WINDOW, family)
         outbound = struct.pack("!H", slot_id) + payload[2:]
         for output in outputs:
             target = (MDNS_V4, PORT) if family == socket.AF_INET else (MDNS_V6, PORT, 0, interface_index(output))
             self.legacy_sockets[(output, family)].sendto(outbound, target)
 
-    def _legacy_reply(self, name, payload, source):
+    def _legacy_reply(self, name, family, payload, source):
         """Relay a unicast reply to a legacy query the relay forwarded.
 
         Args:
             name: Network the reply arrived on.
+            family: socket.AF_INET or socket.AF_INET6.
             payload: The raw reply packet.
             source: The responder's (address, port) as reported by recvmsg.
         """
@@ -435,12 +533,13 @@ class Relay:
             return
         now = time.monotonic()
         slot = self.slots.get(struct.unpack_from("!H", payload, 0)[0])
-        if slot is None or slot.expires <= now:
+        if slot is None or slot.expires <= now or slot.family != family:
             return
         sender = source[0].split("%")[0]
         message = Message(source=name, kind="advertisement", sender=sender, addressed_to_group=False)
-        outputs = decide(self.rules, message, self.names, self.own)
-        log_decisions(message, self.names, outputs)
+        offered = self._networks(family)
+        outputs = decide(self.rules, message, offered, self.own)
+        log_decisions(message, self.names, outputs, offered)
         if slot.source not in outputs:
             return
         restored = slot.original_id + payload[2:]
@@ -466,22 +565,23 @@ class Relay:
             self.pending[key] = [e for e in self.pending[key] if e.expires > now]
             if not self.pending[key]:
                 del self.pending[key]
-        used = set(self.slots) | {relay_id for _, relay_id in self.pending}
+        used = set(self.slots) | {relay_id for _, _, relay_id in self.pending}
         for candidate in range(1, 65536):
             if candidate not in used:
                 return candidate
         raise RuntimeError("no free relay query IDs")
 
 
-def run(rules, names):
+def run(rules, families):
     """Relay mDNS between the named networks until the process stops.
 
     Args:
         rules: Rules in file order, as returned by load_rules.
-        names: Container interface names to relay between.
+        families: Maps each container interface name to its IP families, as
+            returned by check_families.
 
     Raises:
         OSError: If a socket can't be created or bound, for example when
             an interface doesn't exist.
     """
-    Relay(rules, names).serve()
+    Relay(rules, families).serve()
