@@ -41,8 +41,13 @@ def build_topology():
     The relay's rb interface is the network under test. Its sysctls are set
     before the link comes up, so tests can turn IPv6 off or slow duplicate
     address detection.
+
+    Every other link-local address is added with nodad, so the relay's startup
+    wait never delays the sends in these tests. Only the duplicate-detection
+    test leaves rb's link-local address to duplicate address detection.
     """
     names = ["ns-relay", "ns-a", "ns-b"]
+    link_local = {"a0": "fe80::a0/64", "ra": "fe80::2a/64", "b0": "fe80::b0/64", "rb": "fe80::2b/64"}
 
     def build(rb_sysctls=(), rb_ipv4=True):
         for ns in names:
@@ -55,14 +60,21 @@ def build_topology():
         _ip("link", "set", "rb", "netns", "ns-relay")
         for key, value in rb_sysctls:
             _in_ns("ns-relay", "sh", "-c", f"echo {value} > /proc/sys/net/ipv6/conf/rb/{key}")
+        rb_ipv6 = ("disable_ipv6", 1) not in rb_sysctls
+        rb_dad = any(key == "dad_transmits" for key, _ in rb_sysctls)
         for ns, dev, v4 in (
             ("ns-a", "a0", "192.168.10.10/24"),
             ("ns-relay", "ra", "192.168.10.2/24"),
             ("ns-b", "b0", "192.168.20.10/24"),
             ("ns-relay", "rb", "192.168.20.2/24"),
         ):
+            static = dev != "rb" or (rb_ipv6 and not rb_dad)
+            if static:
+                _in_ns(ns, "sh", "-c", f"echo 1 > /proc/sys/net/ipv6/conf/{dev}/addr_gen_mode")
             if dev != "rb" or rb_ipv4:
                 _in_ns(ns, "ip", "addr", "add", v4, "dev", dev)
+            if static and (dev != "rb" or rb_ipv6):
+                _in_ns(ns, "ip", "addr", "add", link_local[dev], "dev", dev, "nodad")
             _in_ns(ns, "ip", "link", "set", dev, "up")
 
     yield build
