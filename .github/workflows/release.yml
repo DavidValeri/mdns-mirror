@@ -60,6 +60,7 @@ jobs:
       packages: write
       id-token: write
       attestations: write
+      artifact-metadata: write
     env:
       IMAGE_NAME: ghcr.io/davidvaleri/mdns-mirror
     steps:
