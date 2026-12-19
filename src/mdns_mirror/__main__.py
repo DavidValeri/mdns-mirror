@@ -1,9 +1,10 @@
 """Command-line entry point: python -m mdns_mirror.
 
 Usage:
-    python -m mdns_mirror --rules RULES.yaml [--verbose]
+    python -m mdns_mirror [--rules RULES.yaml] [--verbose]
 
-The networks are the networks the rule file names, and each must be a
+The rules default to DEFAULT_RULES, the path the container image mounts them
+at. The networks are the networks the rule file names, and each must be a
 container interface. Validates the rule file first. If it's invalid, names
 no networks, or names a network with no container interface, the program
 exits before relaying anything.
@@ -18,6 +19,8 @@ from mdns_mirror.relay import run
 from mdns_mirror.rules import load_rules, network_names
 
 log = logging.getLogger("mdns_mirror")
+
+DEFAULT_RULES = "/etc/mdns-mirror/rules.yaml"
 
 
 def missing_interfaces(names):
@@ -51,7 +54,9 @@ def main(argv=None):
             each case.
     """
     parser = argparse.ArgumentParser(prog="mdns-mirror")
-    parser.add_argument("--rules", required=True, help="path to the rules YAML file")
+    parser.add_argument(
+        "--rules", default=DEFAULT_RULES, help=f"path to the rules YAML file (default: {DEFAULT_RULES})"
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="log every mirror decision")
     args = parser.parse_args(argv)
 

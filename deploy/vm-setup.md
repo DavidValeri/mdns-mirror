@@ -100,7 +100,6 @@ services:
     restart: unless-stopped
     cap_add:
       - NET_ADMIN
-    command: ["--rules", "/etc/mdns-mirror/rules.yaml"]
     volumes:
       - ./rules.yaml:/etc/mdns-mirror/rules.yaml:ro
     networks:
@@ -172,7 +171,7 @@ SSH to the VM at `192.168.10.5` to confirm management access still works.
 
 ## Logging
 
-By default the container logs startup messages and errors. To log every mirror decision, add `--verbose` to the `command` list. Each decision line shows the source network, output network, message kind, delivery type, and whether the message was relayed or dropped.
+By default the container logs startup messages and errors. To log every mirror decision, add a `command` with `--verbose` to the service in `compose.yaml`: `command: ["--verbose"]`. The mirror still uses the default rules path. Each decision line shows the source network, output network, message kind, delivery type, and whether the message was relayed or dropped.
 
 ## Known limitation
 
