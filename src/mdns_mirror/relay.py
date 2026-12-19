@@ -63,8 +63,9 @@ LEGACY_WINDOW = 2
 Pending = namedtuple("Pending", "source querier original_id expires")
 
 # A relayed legacy query waiting for replies. `port` and `original_id` are
-# the querier's, which the reply must go back to.
-Legacy = namedtuple("Legacy", "source querier port original_id expires")
+# the querier's, which the reply must go back to. `family` is the IP family
+# the query arrived on, so only a reply in that family can match it.
+Legacy = namedtuple("Legacy", "source querier port original_id expires family")
 
 
 def interface_index(name):
@@ -282,11 +283,12 @@ def log_decisions(message, networks, outputs, offered=None):
         )
 
 
-def remember_query(pending, relay_id, original_id, source, querier, outputs, now):
+def remember_query(pending, relay_id, original_id, source, querier, outputs, now, family):
     """Record a relayed QU query so a later reply can find the querier.
 
-    Entries are keyed by (output network, relay ID). The output network is
-    where the reply will come back.
+    Entries are keyed by (output network, IP family, relay ID). The output
+    network is where the reply will come back, and the family keeps an IPv4
+    reply from matching an IPv6 query, or the reverse.
 
     Args:
         pending: Dict of pending queries, updated in place.
@@ -296,13 +298,14 @@ def remember_query(pending, relay_id, original_id, source, querier, outputs, now
         querier: Address of the device that sent the query.
         outputs: Networks the query was relayed to.
         now: Current time from time.monotonic().
+        family: socket.AF_INET or socket.AF_INET6, the family the query used.
     """
     for output in outputs:
-        entries = pending.setdefault((output, relay_id), [])
+        entries = pending.setdefault((output, family, relay_id), [])
         entries.append(Pending(source, querier, original_id, now + QUERY_WINDOW))
 
 
-def answer_targets(pending, network, payload, now, outputs):
+def answer_targets(pending, network, family, payload, now, outputs):
     """Find the queriers a reply should go back to.
 
     Expired entries are removed. Only entries whose querier network is in
@@ -312,6 +315,7 @@ def answer_targets(pending, network, payload, now, outputs):
     Args:
         pending: Dict of pending queries, updated in place.
         network: Network the reply arrived on.
+        family: socket.AF_INET or socket.AF_INET6, the family the reply arrived on.
         payload: The raw reply packet. The first two bytes are the relay ID.
         now: Current time from time.monotonic().
         outputs: Networks the reply is allowed to go to.
@@ -319,7 +323,7 @@ def answer_targets(pending, network, payload, now, outputs):
     Returns:
         A list of Pending entries to send the reply to.
     """
-    key = (network, struct.unpack_from("!H", payload, 0)[0])
+    key = (network, family, struct.unpack_from("!H", payload, 0)[0])
     live = [entry for entry in pending.get(key, []) if entry.expires > now]
     pending[key] = live
     return [entry for entry in live if entry.source in outputs]
@@ -359,7 +363,7 @@ class Relay:
         legacy_sockets: Legacy query sockets, keyed by (network, family).
         roles: Maps each socket to ("mdns" or "legacy", network, family).
         pending: Relayed QU queries waiting for replies, keyed by
-            (output network, relay ID).
+            (output network, IP family, relay ID).
         slots: Relayed legacy queries waiting for replies, keyed by the ID
             the relay put on the query.
     """
@@ -467,13 +471,13 @@ class Relay:
         if group:
             if qu and outputs:
                 relay_id = self._new_id(now)
-                remember_query(self.pending, relay_id, payload[:2], name, sender, outputs, now)
+                remember_query(self.pending, relay_id, payload[:2], name, sender, outputs, now, family)
                 outbound = struct.pack("!H", relay_id) + outbound[2:]
             for output in outputs:
                 target = (MDNS_V4, PORT) if family == socket.AF_INET else (MDNS_V6, PORT, 0, interface_index(output))
                 self.sockets[(output, family)].sendto(outbound, target)
         else:
-            for entry in answer_targets(self.pending, name, payload, now, outputs):
+            for entry in answer_targets(self.pending, name, family, payload, now, outputs):
                 restored = entry.original_id + outbound[2:]
                 send_unicast(self.sockets, entry.source, entry.querier, restored)
 
@@ -506,7 +510,7 @@ class Relay:
             return
         now = time.monotonic()
         slot_id = self._new_id(now)
-        self.slots[slot_id] = Legacy(name, sender, port, payload[:2], now + LEGACY_WINDOW)
+        self.slots[slot_id] = Legacy(name, sender, port, payload[:2], now + LEGACY_WINDOW, family)
         outbound = struct.pack("!H", slot_id) + payload[2:]
         for output in outputs:
             target = (MDNS_V4, PORT) if family == socket.AF_INET else (MDNS_V6, PORT, 0, interface_index(output))
@@ -529,7 +533,7 @@ class Relay:
             return
         now = time.monotonic()
         slot = self.slots.get(struct.unpack_from("!H", payload, 0)[0])
-        if slot is None or slot.expires <= now:
+        if slot is None or slot.expires <= now or slot.family != family:
             return
         sender = source[0].split("%")[0]
         message = Message(source=name, kind="advertisement", sender=sender, addressed_to_group=False)
@@ -561,7 +565,7 @@ class Relay:
             self.pending[key] = [e for e in self.pending[key] if e.expires > now]
             if not self.pending[key]:
                 del self.pending[key]
-        used = set(self.slots) | {relay_id for _, relay_id in self.pending}
+        used = set(self.slots) | {relay_id for _, _, relay_id in self.pending}
         for candidate in range(1, 65536):
             if candidate not in used:
                 return candidate
