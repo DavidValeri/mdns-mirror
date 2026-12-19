@@ -66,6 +66,7 @@ The mirror never re-mirrors a message it sent itself, so mirrored traffic cannot
 48. As a legacy client, I want my reply to carry the query ID I sent, so that I can match it to my query.
 49. As a developer, I want interop tests against a real Avahi responder, so that problems with standard responders show up before deployment.
 50. As a network operator, I want to name each network's container interface in the Compose file and have the mirror take its networks from the rules file, so that the network list is written once and the rules read as network names.
+51. As a network operator, I want the container to read its rules from the mounted file without a command, so that the Compose file only mounts the rules and names the networks.
 
 ## Implementation Decisions
 

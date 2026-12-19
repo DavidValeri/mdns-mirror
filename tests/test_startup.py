@@ -85,7 +85,7 @@ def test_startup_relays_between_the_networks_the_rules_name(tmp_path, monkeypatc
     assert relayed == [["personal", "iot"]]
 
 
-@pytest.mark.covers("mdns-mirror:story:7")
+@pytest.mark.covers("mdns-mirror:story:7", "mdns-mirror:story:51")
 def test_rules_default_to_the_path_the_image_mounts(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     rules = tmp_path / "rules.yaml"
