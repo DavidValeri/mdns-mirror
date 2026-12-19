@@ -19,12 +19,12 @@ the [spec](.scratch/mdns-mirror/spec.md).
 ```yaml
 rules:
   - action: allow
-    source: eth0
-    output: eth1
+    source: personal
+    output: iot
     kind: advertisement
   - action: deny
-    source: eth0
-    output: eth2
+    source: personal
+    output: nas
 ```
 
 Run it with Docker Compose. [deploy/vm-setup.md](deploy/vm-setup.md) has the

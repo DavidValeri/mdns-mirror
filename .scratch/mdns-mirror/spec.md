@@ -65,13 +65,14 @@ The mirror never re-mirrors a message it sent itself, so mirrored traffic cannot
 47. As a network operator, I want legacy queries to follow the same rules as other queries, so that the rules still decide what crosses networks.
 48. As a legacy client, I want my reply to carry the query ID I sent, so that I can match it to my query.
 49. As a developer, I want interop tests against a real Avahi responder, so that problems with standard responders show up before deployment.
+50. As a network operator, I want to name each network's container interface in the Compose file and have the mirror take its networks from the rules file, so that the network list is written once and the rules read as network names.
 
 ## Implementation Decisions
 
 - **Deployment:** the mirror is a container on a Linux VM. Docker bridge networking is not used, because it does not carry mDNS multicast to the physical networks.
 - **Network attachment:** each mirrored network is attached to the container through its own macvlan interface, on a VLAN subinterface of the VM's trunk NIC. The VM holds an IP only on the management network. The macvlan limitation (the VM can't reach the container over the same parent interface) is accepted, since the VM does not need to reach the container.
 - **Forwarding:** IP forwarding is disabled on the VM and in the container, outside the mirror's own relay path. Mirrored mDNS is the only traffic that crosses between networks.
-- **Network identity:** a network is identified by its container interface name. Rules refer to networks by that name.
+- **Network identity:** a network is identified by its network name. Compose sets the name of each network's container interface with `interface_name`, and rules refer to networks by that name. The mirror takes its networks from the names the rules use, so there is no network list on the command line. The mirror does not rename interfaces. See ADR-0006.
 - **Management network:** the management network is a mirrored network like any other, so its rules are default-deny unless set.
 - **Rule model:** a rule matches source network, output network, message kind (advertisement or query), and delivery type (broadcast or unicast). Rules are evaluated in order, first match wins. Default is deny.
 - **Delivery types:** broadcast means mDNS traffic to the multicast group. Unicast means unicast replies and QU queries.
@@ -81,7 +82,7 @@ The mirror never re-mirrors a message it sent itself, so mirrored traffic cannot
 - **Legacy unicast queries:** a query from a port other than 5353 is a legacy query. It is relayed only if it has no answer or authority records, as Avahi requires. Its ID is replaced with one the relay chooses, and it's sent from an ephemeral socket on each output network, so responders reply unicast to the relay. The relay remembers the original ID, querier address, and port for 2 seconds. A reply that comes back with a remembered ID is decided by the rules in the reverse direction (unicast advertisement). If allowed, the original ID is restored and the reply goes to the querier's port, sent from port 5353. See ADR-0003.
 - **QU queries:** a QU query is relayed with a relay-chosen ID, shared across output networks, using the same ID allocator as legacy queries. The relay remembers the original ID and querier for 5 seconds. A unicast reply with the relay ID is decided by the rules in the reverse direction. If allowed, the original ID is restored and the reply goes to the querier. Relay IDs never use 0, since most advertisements carry it. See ADR-0004.
 - **Configuration:** rules are in a YAML file, mounted into the container at start. Config changes take effect on container restart.
-- **Startup validation:** a config file that does not parse, or a rule that names an unknown network, stops the container with an error. The container does not start with a partial policy.
+- **Startup validation:** a config file that does not parse, a rule file that names no networks, or a network with no container interface stops the container with an error. The container does not start with a partial policy.
 - **Loop prevention:** any message whose source address belongs to one of the mirror's own interfaces is never mirrored. The mirror also never sends a message back to the network it came from.
 - **Traffic scope:** the mirror relays only mDNS on the mDNS port. Everything else is dropped by the container's network namespace filter.
 - **Logging:** each mirror decision is logged with source network, output network, message kind, and result. Logging is quiet by default.
