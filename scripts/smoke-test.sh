@@ -25,6 +25,8 @@ fail() {
   exit 1
 }
 
+# docker run cannot set interface_name, so the names here are the eth* names Docker
+# assigns. The test only needs both to exist, and the order does not matter.
 cat >"$work/valid.yaml" <<'EOF'
 rules:
   - action: allow

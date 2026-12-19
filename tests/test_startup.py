@@ -80,19 +80,20 @@ def test_startup_relays_between_the_networks_the_rules_name(tmp_path, monkeypatc
     rules.write_text("rules:\n  - action: allow\n    source: personal\n    output: iot\n")
     relayed = []
     monkeypatch.setattr(entry, "missing_interfaces", lambda names: [])
-    monkeypatch.setattr(entry, "run", lambda rules_, names: relayed.append(names))
+    monkeypatch.setattr(entry, "run", lambda _rules, names: relayed.append(names))
     entry.main(["--rules", str(rules)])
     assert relayed == [["personal", "iot"]]
 
 
 @pytest.mark.covers("mdns-mirror:story:7", "mdns-mirror:story:51")
 def test_rules_default_to_the_path_the_image_mounts(tmp_path, monkeypatch):
+    assert entry.DEFAULT_RULES == "/etc/mdns-mirror/rules.yaml"
     monkeypatch.setattr(sys, "platform", "linux")
     rules = tmp_path / "rules.yaml"
     rules.write_text("rules:\n  - action: allow\n    source: personal\n    output: iot\n")
     relayed = []
     monkeypatch.setattr(entry, "DEFAULT_RULES", str(rules))
     monkeypatch.setattr(entry, "missing_interfaces", lambda names: [])
-    monkeypatch.setattr(entry, "run", lambda rules_, names: relayed.append(names))
+    monkeypatch.setattr(entry, "run", lambda _rules, names: relayed.append(names))
     entry.main([])
     assert relayed == [["personal", "iot"]]

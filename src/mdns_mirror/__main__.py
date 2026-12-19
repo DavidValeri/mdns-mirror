@@ -55,7 +55,9 @@ def main(argv=None):
     """
     parser = argparse.ArgumentParser(prog="mdns-mirror")
     parser.add_argument(
-        "--rules", default=DEFAULT_RULES, help=f"path to the rules YAML file (default: {DEFAULT_RULES})"
+        "--rules",
+        default=DEFAULT_RULES,
+        help=f"path to the rules YAML file (default: {DEFAULT_RULES})",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="log every mirror decision")
     args = parser.parse_args(argv)

@@ -62,7 +62,7 @@ MANUAL = {
     "release-pipeline:story:34": "Release process is documented. Checked by reading CONTRIBUTING.md.",
     "release-pipeline:story:35": "Decision is recorded in docs/adr/0005. Checked by reading the ADR.",
     "release-pipeline:story:36": "Local and CI test paths are documented. Checked by reading CONTRIBUTING.md.",
-    "adr:0006": "Naming decision, enforced by the Compose example in deploy/vm-setup.md. Checked by reading the guide and the Compose file on the VM.",
+    "adr:0006": "Naming decision, documented in the Compose example in deploy/vm-setup.md. Checked by reading the guide and the Compose file on the VM.",
     "adr:0005": "CI release decision, not a pytest test. Verified in the release workflow run: the test and promote steps must show the same candidate digest, and the shipped image must start without test tools.",
 }
 
