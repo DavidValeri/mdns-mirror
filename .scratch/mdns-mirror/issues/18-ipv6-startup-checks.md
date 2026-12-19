@@ -12,7 +12,7 @@
 - [x] Startup waits until each IPv6 network's link-local address is non-tentative
 - [x] A failed duplicate address detection, or a timeout, stops startup with an error that names the network
 - [x] A message is never offered to a network with no socket for its family
-- [ ] The flag bit values (tentative 0x40, DAD failed 0x08, link-local scope 0x20) are confirmed on the VM. Confirmed on a Linux kernel in a Docker container; the target VM still needs a check.
+- [x] The flag bit values (tentative 0x40, DAD failed 0x08, link-local scope 0x20) are confirmed on the VM. On `mdns-mirror` (kernel 7.0.0), a new VLAN link-local address showed `c0` (tentative, scope `20`) for about 2 seconds, then `80`. A duplicate address on an isolated bridge showed `c8` (DAD failed, still tentative).
 - [x] Namespace test: a network with IPv6 disabled (`net.ipv6.conf.<dev>.disable_ipv6=1`) starts IPv4-only and logs it
 - [x] Namespace test: a network with neither family fails startup
 - [x] Namespace test: startup waits for a tentative address to settle
