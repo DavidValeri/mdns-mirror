@@ -45,7 +45,7 @@ network:
       link-local: []
 ```
 
-Only `personal` has an address, which is the VM's management IP. The `iot` and `nas` VLANs have no address, so the VM can't route to them. Setting `link-local: []` removes the automatic IPv6 link-local addresses from every interface.
+Only `personal` has an address, which is the VM's management IP. The `iot` and `nas` VLANs have no address, so the VM can't route to them. Setting `link-local: []` removes the automatic IPv6 link-local addresses from every VLAN interface, so the VM host stays quiet on IPv6. The containers' macvlan networks are separate interfaces and get their own link-local addresses. Step 6 checks this.
 
 Then apply it:
 
@@ -81,13 +81,17 @@ sudo systemctl enable --now docker
 
 Each network is a macvlan on its VLAN subinterface. Docker creates the macvlan, and the container gets its own address on it.
 
+Create each network with `--ipv6`. The container needs an IPv6 link-local address on each network to relay IPv6 mDNS, and `--ipv6` provides it. Without `--ipv6`, Docker can leave the container with no IPv6 at all. Global IPv6 addresses aren't needed, so no IPv6 subnet is required.
+
 ```sh
-docker network create -d macvlan --subnet 192.168.10.0/24 -o parent=personal personal_net
-docker network create -d macvlan --subnet 192.168.20.0/24 -o parent=iot iot_net
-docker network create -d macvlan --subnet 192.168.30.0/24 -o parent=nas nas_net
+docker network create -d macvlan --ipv6 --subnet 192.168.10.0/24 -o parent=personal personal_net
+docker network create -d macvlan --ipv6 --subnet 192.168.20.0/24 -o parent=iot iot_net
+docker network create -d macvlan --ipv6 --subnet 192.168.30.0/24 -o parent=nas nas_net
 ```
 
-The `-o parent=` value is the VLAN interface name from step 1.
+The `-o parent=` value is the VLAN interface name from step 1. Without an IPv6 subnet, Docker chooses a random unique local prefix for the network. If your site already uses unique local addresses and you want to rule out overlap, add `--subnet` with an IPv6 prefix you choose.
+
+IPv6 is optional per network. A network without IPv6 is relayed over IPv4 only, and the mirror logs which families each network has at startup. Step 6 shows how to check.
 
 ## 5. Compose file
 
@@ -165,6 +169,18 @@ Check the container has an address on each network:
 
 ```sh
 docker compose exec mdns-mirror ip -br addr
+```
+
+Check each network has an IPv6 link-local address inside the container. Each `fe80::` address should be listed without the `tentative` flag. A tentative address is still being checked for duplicates, and the mirror waits for it at startup:
+
+```sh
+docker compose exec mdns-mirror ip -6 addr show scope link
+```
+
+The startup log says which families each network has. A network reported as `IPv6 off` is relayed over IPv4 only. If that's not expected, check its macvlan was created with `--ipv6` in step 4:
+
+```sh
+docker compose logs mdns-mirror | grep "IPv"
 ```
 
 SSH to the VM at `192.168.10.5` to confirm management access still works.
