@@ -60,7 +60,6 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-      artifact-metadata: write
     env:
       IMAGE_NAME: ghcr.io/davidvaleri/mdns-mirror
     steps:
@@ -134,6 +133,7 @@ jobs:
           subject-name: ${{ env.IMAGE_NAME }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false
 
       - name: Create GitHub Release
         env:
