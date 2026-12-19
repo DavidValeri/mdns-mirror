@@ -109,23 +109,20 @@ def load_rules(text):
     return rules
 
 
-def check_networks(rules, networks):
-    """Confirm every network a rule names is one the container has.
+def network_names(rules):
+    """List the networks a rule set names.
 
-    Run at startup so a typo in the rule file stops the container before it
-    relays anything.
+    The mirror relays between exactly these networks. A network with no rules
+    is never mirrored, so it is not listed.
 
     Args:
-        rules: Rules to check, as returned by load_rules.
-        networks: Names of the networks the container has.
+        rules: Rules in file order, as returned by load_rules.
 
-    Raises:
-        ValueError: If any rule names a network not in `networks`.
+    Returns:
+        The source and output names of all rules, without repeats, in the
+        order they first appear.
     """
-    known = set(networks)
-    unknown = sorted({n for r in rules for n in (r.source, r.output) if n not in known})
-    if unknown:
-        raise ValueError(f"rules name networks the container does not have: {', '.join(unknown)}")
+    return list(dict.fromkeys(n for r in rules for n in (r.source, r.output)))
 
 
 def _applies(rule, message, output):

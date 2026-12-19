@@ -100,13 +100,15 @@ services:
     restart: unless-stopped
     cap_add:
       - NET_ADMIN
-    command: ["--rules", "/etc/mdns-mirror/rules.yaml", "eth0", "eth1", "eth2"]
     volumes:
       - ./rules.yaml:/etc/mdns-mirror/rules.yaml:ro
     networks:
-      - personal
-      - iot
-      - nas
+      personal:
+        interface_name: personal
+      iot:
+        interface_name: iot
+      nas:
+        interface_name: nas
 
 networks:
   personal:
@@ -122,7 +124,7 @@ networks:
 
 `restart: unless-stopped` starts the container whenever Docker starts, so it comes back after a reboot. `cap_add: NET_ADMIN` lets the container load its firewall rules when it starts. The rules drop all traffic except mDNS.
 
-The `command` lists the container's interface names after the rules path. Docker names the interfaces `eth0`, `eth1`, and so on, in an order you should confirm. Run `docker compose exec mdns-mirror ip -br link` after starting the container. Then make the `command` and the rule names in `rules.yaml` match what it shows.
+Each `interface_name` sets the name of that network's interface inside the container. The mirror reads the network names from `rules.yaml`, so every name used in a rule must match an `interface_name` here. Interface names are limited to 15 characters, so use a shorter name for any network whose name is longer. Run `docker compose exec mdns-mirror ip -br link` after starting the container to confirm the names.
 
 Before starting, confirm the VLAN interfaces exist on the VM. Run this from the repository on the VM, with the VLAN interface names from step 1:
 
@@ -169,7 +171,7 @@ SSH to the VM at `192.168.10.5` to confirm management access still works.
 
 ## Logging
 
-By default the container logs startup messages and errors. To log every mirror decision, add `--verbose` to the `command` list. Each decision line shows the source network, output network, message kind, delivery type, and whether the message was relayed or dropped.
+By default the container logs startup messages and errors. To log every mirror decision, add a `command` with `--verbose` to the service in `compose.yaml`: `command: ["--verbose"]`. The mirror still uses the default rules path. Each decision line shows the source network, output network, message kind, delivery type, and whether the message was relayed or dropped.
 
 ## Known limitation
 

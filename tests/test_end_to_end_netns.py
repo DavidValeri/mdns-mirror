@@ -55,6 +55,13 @@ def three_networks():
         subprocess.run(["ip", "netns", "del", ns], check=False)
 
 
+def _start_relay(rules):
+    return subprocess.Popen(
+        ["ip", "netns", "exec", "ns-relay", "python3", "-m", "mdns_mirror", "--rules", str(rules)],
+        env={**os.environ, "PYTHONPATH": os.path.abspath("src")},
+    )
+
+
 def _listener(ns, addr):
     code = (
         "import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);"
@@ -85,10 +92,7 @@ def test_message_reaches_only_the_allowed_network(three_networks, tmp_path, payl
         "  - action: allow\n    source: ra\n    output: rb\n"
         "  - action: deny\n    source: ra\n    output: rc\n"
     )
-    relay = subprocess.Popen(
-        ["ip", "netns", "exec", "ns-relay", "python3", "-m", "mdns_mirror", "--rules", str(rules), "ra", "rb", "rc"],
-        env={**os.environ, "PYTHONPATH": os.path.abspath("src")},
-    )
+    relay = _start_relay(rules)
     try:
         time.sleep(1)
         allowed = _listener("ns-b", "192.168.20.10")
@@ -162,10 +166,7 @@ def test_qu_query_gets_its_unicast_reply_back_to_the_querier(three_networks, tmp
     rules = tmp_path / "rules.yaml"
     reverse = "  - action: allow\n    source: rb\n    output: ra\n" if reply_allowed else ""
     rules.write_text("rules:\n  - action: allow\n    source: ra\n    output: rb\n" + reverse)
-    relay = subprocess.Popen(
-        ["ip", "netns", "exec", "ns-relay", "python3", "-m", "mdns_mirror", "--rules", str(rules), "ra", "rb"],
-        env={**os.environ, "PYTHONPATH": os.path.abspath("src")},
-    )
+    relay = _start_relay(rules)
     try:
         time.sleep(1)
         responder = subprocess.Popen(["ip", "netns", "exec", "ns-b", "python3", "-c", RESPONDER])
@@ -207,10 +208,7 @@ def test_qu_query_reply_is_restored_to_the_querier_id_and_relayed_with_another(t
     rules.write_text(
         "rules:\n  - action: allow\n    source: ra\n    output: rb\n  - action: allow\n    source: rb\n    output: ra\n"
     )
-    relay = subprocess.Popen(
-        ["ip", "netns", "exec", "ns-relay", "python3", "-m", "mdns_mirror", "--rules", str(rules), "ra", "rb"],
-        env={**os.environ, "PYTHONPATH": os.path.abspath("src")},
-    )
+    relay = _start_relay(rules)
     try:
         time.sleep(1)
         responder = subprocess.Popen(
@@ -248,10 +246,7 @@ def test_mirrored_message_is_not_mirrored_back_in_a_loop(three_networks, tmp_pat
         "  - action: allow\n    source: ra\n    output: rb\n"
         "  - action: allow\n    source: rb\n    output: ra\n"
     )
-    relay = subprocess.Popen(
-        ["ip", "netns", "exec", "ns-relay", "python3", "-m", "mdns_mirror", "--rules", str(rules), "ra", "rb"],
-        env={**os.environ, "PYTHONPATH": os.path.abspath("src")},
-    )
+    relay = _start_relay(rules)
     try:
         time.sleep(1)
         counter = subprocess.Popen(
@@ -293,10 +288,7 @@ def test_legacy_query_gets_its_reply_back_with_the_original_id(three_networks, t
     reverse = "  - action: allow\n    source: rb\n    output: ra\n" if reply_allowed else ""
     rules = tmp_path / "rules.yaml"
     rules.write_text("rules:\n  - action: allow\n    source: ra\n    output: rb\n" + reverse)
-    relay = subprocess.Popen(
-        ["ip", "netns", "exec", "ns-relay", "python3", "-m", "mdns_mirror", "--rules", str(rules), "ra", "rb"],
-        env={**os.environ, "PYTHONPATH": os.path.abspath("src")},
-    )
+    relay = _start_relay(rules)
     try:
         time.sleep(1)
         responder = subprocess.Popen(["ip", "netns", "exec", "ns-b", "python3", "-c", LEGACY_RESPONDER])
@@ -341,10 +333,7 @@ def test_legacy_reply_after_the_two_second_window_is_not_sent(three_networks, tm
     slow_responder = LEGACY_RESPONDER.replace("import socket,struct;", "import socket,struct,time;").replace(
         "s.sendto(", "time.sleep(3);s.sendto("
     )
-    relay = subprocess.Popen(
-        ["ip", "netns", "exec", "ns-relay", "python3", "-m", "mdns_mirror", "--rules", str(rules), "ra", "rb"],
-        env={**os.environ, "PYTHONPATH": os.path.abspath("src")},
-    )
+    relay = _start_relay(rules)
     try:
         time.sleep(1)
         responder = subprocess.Popen(["ip", "netns", "exec", "ns-b", "python3", "-c", slow_responder])
@@ -362,10 +351,7 @@ def test_legacy_reply_after_the_two_second_window_is_not_sent(three_networks, tm
 def test_legacy_query_with_answer_records_is_not_relayed(three_networks, tmp_path):
     rules = tmp_path / "rules.yaml"
     rules.write_text("rules:\n  - action: allow\n    source: ra\n    output: rb\n")
-    relay = subprocess.Popen(
-        ["ip", "netns", "exec", "ns-relay", "python3", "-m", "mdns_mirror", "--rules", str(rules), "ra", "rb"],
-        env={**os.environ, "PYTHONPATH": os.path.abspath("src")},
-    )
+    relay = _start_relay(rules)
     try:
         time.sleep(1)
         responder = subprocess.Popen(
@@ -438,10 +424,7 @@ def test_avahi_multicast_answer_is_relayed_without_link_local_records(three_netw
         "  - action: allow\n    source: ra\n    output: rb\n"
         "  - action: allow\n    source: rb\n    output: ra\n"
     )
-    relay = subprocess.Popen(
-        ["ip", "netns", "exec", "ns-relay", "python3", "-m", "mdns_mirror", "--rules", str(rules), "ra", "rb"],
-        env={**os.environ, "PYTHONPATH": os.path.abspath("src")},
-    )
+    relay = _start_relay(rules)
     try:
         time.sleep(1)
         out = _in_ns("ns-a", "python3", "-c", AVAHI_MULTICAST_QUERY).stdout
@@ -463,10 +446,7 @@ def test_avahi_legacy_answer_comes_back_with_the_original_id(three_networks, tmp
         "  - action: allow\n    source: ra\n    output: rb\n"
         "  - action: allow\n    source: rb\n    output: ra\n"
     )
-    relay = subprocess.Popen(
-        ["ip", "netns", "exec", "ns-relay", "python3", "-m", "mdns_mirror", "--rules", str(rules), "ra", "rb"],
-        env={**os.environ, "PYTHONPATH": os.path.abspath("src")},
-    )
+    relay = _start_relay(rules)
     try:
         time.sleep(1)
         out = _in_ns("ns-a", "python3", "-c", LEGACY_QUERIER).stdout

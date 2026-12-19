@@ -25,6 +25,8 @@ fail() {
   exit 1
 }
 
+# docker run cannot set interface_name, so the names here are the eth* names Docker
+# assigns. The test only needs both to exist, and the order does not matter.
 cat >"$work/valid.yaml" <<'EOF'
 rules:
   - action: allow
@@ -45,7 +47,7 @@ docker network create "$net_a" >/dev/null
 docker network create "$net_b" >/dev/null
 docker create --name "$container" --cap-add NET_ADMIN --network "$net_a" \
   -v "$work/valid.yaml:/etc/mdns-mirror/rules.yaml:ro" \
-  "$image" --rules /etc/mdns-mirror/rules.yaml eth0 eth1 >/dev/null
+  "$image" >/dev/null
 docker network connect "$net_b" "$container"
 docker start "$container" >/dev/null
 sleep 5
@@ -58,7 +60,7 @@ docker rm -f "$container" >/dev/null
 echo "Checking startup with an invalid rules file"
 if docker run --rm --cap-add NET_ADMIN \
   -v "$work/invalid.yaml:/etc/mdns-mirror/rules.yaml:ro" \
-  "$image" --rules /etc/mdns-mirror/rules.yaml eth0 eth1 >/dev/null 2>&1; then
+  "$image" >/dev/null 2>&1; then
   fail "container with an invalid rules file exited zero"
 fi
 

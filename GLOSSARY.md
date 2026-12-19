@@ -16,6 +16,14 @@ _Avoid_: Ingress, input network
 The network a mirrored mDNS message is sent to. Rules match on it.
 _Avoid_: Egress, destination network
 
+**Network name**:
+The name rules use for a network. It is the same as the name of the container interface that carries that network.
+_Avoid_: Interface name, alias
+
+**Container interface**:
+The network interface inside the mirror container that carries one network. Its name is set in the Compose file.
+_Avoid_: Port, NIC
+
 **Management network**:
 The network that carries SSH access to the mirror VM. It is mirrored like any other network.
 _Avoid_: Admin network, out-of-band network

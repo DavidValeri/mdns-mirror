@@ -125,7 +125,7 @@ def _run_relay(tmp_path, action):
     rules = tmp_path / "rules.yaml"
     rules.write_text(f"rules:\n  - action: {action}\n    source: ra\n    output: rb\n")
     return subprocess.Popen(
-        ["ip", "netns", "exec", "ns-relay", "python3", "-m", "mdns_mirror", "--rules", str(rules), "ra", "rb"],
+        ["ip", "netns", "exec", "ns-relay", "python3", "-m", "mdns_mirror", "--rules", str(rules)],
         env={**os.environ, "PYTHONPATH": os.path.abspath("src")},
     )
 
